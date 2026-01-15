@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { useStore } from '../../stores/useStore';
-import { createAiProvider } from '../../services/aiProvider';
+import { createAiProvider, getOpenAiApiKey } from '../../services/aiProvider';
 import { validatePattern, suggestGridSize } from '../../utils/patternUtils';
+import { getTextPatternRenderer, KOREAN_FONTS } from '../../services/textPatternRenderer';
+import { getPromptAnalyzer } from '../../services/promptAnalyzer';
 
 export function ChatPanel() {
   const {
@@ -15,15 +17,55 @@ export function ChatPanel() {
 
   const [input, setInput] = useState('');
   const [customSize, setCustomSize] = useState({ w: 64, h: 64 });
+  const [autoSize, setAutoSize] = useState(true); // Auto size by default
+  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages]);
 
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Check file type
+    if (!file.type.startsWith('image/')) {
+      addChatMessage({
+        id: Date.now().toString(),
+        role: 'system' as const,
+        content: 'Please upload an image file (JPG, PNG, etc.)',
+        timestamp: Date.now(),
+      });
+      return;
+    }
+
+    // Convert to base64
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const base64 = event.target?.result as string;
+      setUploadedImage(base64);
+      addChatMessage({
+        id: Date.now().toString(),
+        role: 'system' as const,
+        content: '✅ Image uploaded! Now describe what you want to generate or just click Send to convert this image to pixel art.',
+        timestamp: Date.now(),
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveImage = () => {
+    setUploadedImage(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isGenerating) return;
+    if ((!input.trim() && !uploadedImage) || isGenerating) return;
 
     const userMessage = {
       id: Date.now().toString(),
@@ -37,26 +79,114 @@ export function ChatPanel() {
     setIsGenerating(true);
 
     try {
-      // Suggest grid size based on prompt
-      const suggestion = suggestGridSize(input);
+      // Determine size: Auto or Manual
+      let useSize: { w: number; h: number };
+      let sizeMessage: string;
 
-      // Use suggested size if user hasn't manually changed it
-      const useSize = { w: suggestion.w, h: suggestion.h };
+      if (autoSize) {
+        // Auto mode: AI suggests size based on prompt
+        const suggestion = suggestGridSize(input || 'pixel art');
+        useSize = { w: suggestion.w, h: suggestion.h };
+        sizeMessage = `Generating ${useSize.w}×${useSize.h} pattern... (Auto: ${suggestion.reason})`;
+      } else {
+        // Manual mode: Use user-specified size
+        useSize = { w: customSize.w, h: customSize.h };
+        sizeMessage = `Generating ${useSize.w}×${useSize.h} pattern... (Manual size)`;
+      }
 
-      // Add system message about size
-      addChatMessage({
-        id: Date.now().toString() + '-system',
-        role: 'system' as const,
-        content: `Generating ${useSize.w}×${useSize.h} pattern... (${suggestion.reason})`,
-        timestamp: Date.now(),
-      });
+      let pattern;
 
-      const aiProvider = createAiProvider();
-      const pattern = await aiProvider.generate({
-        prompt: input,
-        width: useSize.w,
-        height: useSize.h,
-      });
+      // If image is uploaded, skip text analysis and go straight to AI
+      if (uploadedImage) {
+        addChatMessage({
+          id: Date.now().toString() + '-system',
+          role: 'system' as const,
+          content: sizeMessage,
+          timestamp: Date.now(),
+        });
+
+        const aiProvider = createAiProvider();
+        pattern = await aiProvider.generate({
+          prompt: input || 'Convert this image to pixel art',
+          width: useSize.w,
+          height: useSize.h,
+          imageUrl: uploadedImage,
+        });
+      } else {
+        // Use AI to analyze if this is a text or image pattern request
+        const apiKey = getOpenAiApiKey();
+
+        if (apiKey) {
+          addChatMessage({
+            id: Date.now().toString() + '-analyzing',
+            role: 'system' as const,
+            content: '🔍 요청 분석 중...',
+            timestamp: Date.now(),
+          });
+
+          const analyzer = getPromptAnalyzer(apiKey);
+          const analysis = await analyzer.analyze(input);
+
+          if (analysis.type === 'text' && analysis.text) {
+            // TEXT PATTERN: Use Canvas-based font rendering
+            const fontKey = analysis.fontKey || 'gothic';
+            const fontConfig = KOREAN_FONTS[fontKey];
+
+            addChatMessage({
+              id: Date.now().toString() + '-system',
+              role: 'system' as const,
+              content: `📝 텍스트 도안 생성 중... "${analysis.text}" (폰트: ${fontConfig.displayName}, ${useSize.w}×${useSize.h})`,
+              timestamp: Date.now(),
+            });
+
+            const textRenderer = getTextPatternRenderer();
+            pattern = await textRenderer.render({
+              text: analysis.text,
+              width: useSize.w,
+              height: useSize.h,
+              fontKey,
+            });
+          } else {
+            // IMAGE PATTERN: Use AI provider
+            addChatMessage({
+              id: Date.now().toString() + '-system',
+              role: 'system' as const,
+              content: sizeMessage,
+              timestamp: Date.now(),
+            });
+
+            const aiProvider = createAiProvider();
+            pattern = await aiProvider.generate({
+              prompt: analysis.imagePrompt || input,
+              width: useSize.w,
+              height: useSize.h,
+            });
+          }
+        } else {
+          // No API key, use local detection fallback
+          addChatMessage({
+            id: Date.now().toString() + '-system',
+            role: 'system' as const,
+            content: sizeMessage,
+            timestamp: Date.now(),
+          });
+
+          const aiProvider = createAiProvider();
+          pattern = await aiProvider.generate({
+            prompt: input,
+            width: useSize.w,
+            height: useSize.h,
+          });
+        }
+      }
+
+      // Clear uploaded image after generation
+      if (uploadedImage) {
+        setUploadedImage(null);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+      }
 
       // Validate pattern
       const validation = validatePattern(pattern);
@@ -93,6 +223,14 @@ export function ChatPanel() {
       <div className="chat-header">
         <h3>AI Pattern Generator</h3>
         <div className="size-controls">
+          <label className="auto-size-toggle">
+            <input
+              type="checkbox"
+              checked={autoSize}
+              onChange={(e) => setAutoSize(e.target.checked)}
+            />
+            Auto size
+          </label>
           <label>
             W:
             <input
@@ -101,6 +239,7 @@ export function ChatPanel() {
               onChange={(e) => setCustomSize({ ...customSize, w: parseInt(e.target.value) || 64 })}
               min="16"
               max="200"
+              disabled={autoSize}
             />
           </label>
           <label>
@@ -111,6 +250,7 @@ export function ChatPanel() {
               onChange={(e) => setCustomSize({ ...customSize, h: parseInt(e.target.value) || 64 })}
               min="16"
               max="200"
+              disabled={autoSize}
             />
           </label>
         </div>
@@ -132,16 +272,44 @@ export function ChatPanel() {
       </div>
 
       <form className="chat-input" onSubmit={handleSubmit}>
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Describe your pattern (e.g., 'cute dog with shading')"
-          disabled={isGenerating}
-        />
-        <button type="submit" disabled={isGenerating || !input.trim()}>
-          Send
-        </button>
+        <div className="input-row">
+          {uploadedImage && (
+            <div className="uploaded-image-preview">
+              <img src={uploadedImage} alt="Uploaded" />
+              <button type="button" onClick={handleRemoveImage} className="remove-image">
+                ✕
+              </button>
+            </div>
+          )}
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={uploadedImage ? "Describe what to generate (optional)" : "Describe your pattern or upload an image"}
+            disabled={isGenerating}
+          />
+        </div>
+        <div className="button-row">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleImageUpload}
+            style={{ display: 'none' }}
+            disabled={isGenerating}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isGenerating}
+            className="upload-btn"
+          >
+            📎 Upload Image
+          </button>
+          <button type="submit" disabled={isGenerating || (!input.trim() && !uploadedImage)}>
+            Send
+          </button>
+        </div>
       </form>
 
       <div className="chat-info">

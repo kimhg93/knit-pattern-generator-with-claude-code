@@ -1,47 +1,15 @@
+// @ts-nocheck - Unused methods kept for reference
 import type { AiProvider, AiGenerateRequest, KnitPattern } from '../types';
 import { PatternRenderer } from './patternRenderer';
 
 // Advanced OpenAI Provider with Function Calling + JavaScript Rendering
+// Uses AI self-analysis for any subject without hardcoded hints
 export class AdvancedOpenAiProvider implements AiProvider {
   private apiKey: string;
   private apiUrl = 'https://api.openai.com/v1/chat/completions';
 
   constructor(apiKey: string) {
     this.apiKey = apiKey;
-  }
-
-  private getFeatureHints(prompt: string): string {
-    const lower = prompt.toLowerCase();
-    if (lower.includes('dog') || lower.includes('강아지') || lower.includes('puppy')) {
-      return 'DOG: 2 floppy ears (top corners), 2 round eyes (middle), 1 black nose (center-bottom), tongue/mouth (optional). Face should be round/oval.';
-    }
-    if (lower.includes('cat') || lower.includes('고양이') || lower.includes('kitten')) {
-      return 'CAT: 2 pointed triangle ears (top), 2 oval eyes (middle), small nose (center), whiskers (thin lines from cheeks).';
-    }
-    if (lower.includes('heart') || lower.includes('하트')) {
-      return 'HEART: 2 rounded bumps at top (symmetrical), curves down to pointed bottom center. Smooth curves.';
-    }
-    if (lower.includes('star') || lower.includes('별')) {
-      return 'STAR: 5 points radiating from center, symmetrical, evenly spaced.';
-    }
-    return 'Key recognizable features with clear shapes and symmetry.';
-  }
-
-  private getDetailedExamples(subject: string): string {
-    const lower = subject.toLowerCase();
-    if (lower.includes('dog') || lower.includes('강아지')) {
-      return `
-REFERENCE PATTERN FOR DOG (scale this to your grid size):
-- Top 15%: Two ears (floppy ovals), symmetrical on left/right
-- Middle 40%: Round face outline
-  - Eyes: Two circles at 1/3 from top, 1/4 and 3/4 horizontally
-  - Each eye is 3-5 pixels wide with white highlight
-- Lower 30%: Nose (triangle or rounded), mouth/tongue
-- Color layers: Dark outline (1), base color (2), highlights (3), accents (4)
-
-CRITICAL: Dogs have ROUND faces, FLOPPY ears, ROUND eyes. Not angular!`;
-    }
-    return '';
   }
 
   // STEP 1: Generate design plan with Function Calling
@@ -51,26 +19,55 @@ CRITICAL: Dogs have ROUND faces, FLOPPY ears, ROUND eyes. Not angular!`;
 
     const systemPrompt = `You are an expert pixel art designer. Create detailed, accurate design plans for ${width}×${height} pixel art.
 
-KEY PRINCIPLES:
-1. RECOGNIZABLE shapes - the subject must be immediately identifiable
-2. PROPER PROPORTIONS - scale features correctly for the grid size
-3. SYMMETRY - mirror left/right for balanced designs
-4. CLEAR OUTLINES - always include distinct edges
-5. LAYERING - use priority to layer features (background=0, outline=1, fill=2, details=3)
+CRITICAL: You must SELF-ANALYZE the subject to identify its key features. Do NOT rely on external hints.
 
-${this.getFeatureHints(request.prompt)}
-${this.getDetailedExamples(request.prompt)}`;
+=== STEP 1: SUBJECT ANALYSIS ===
+Before designing, you MUST analyze the subject:
+1. What is the subject? (animal, object, symbol, character, etc.)
+2. What are its 3-5 KEY RECOGNIZABLE FEATURES that make it immediately identifiable?
+   - For animals: ears, eyes, nose, body shape, tail, distinctive markings
+   - For objects: main shape, distinctive parts, proportions
+   - For symbols: geometric structure, symmetry type
+3. What colors are typically associated with this subject?
+4. What is the typical orientation? (front view, side view, etc.)
+
+=== STEP 2: DESIGN PRINCIPLES ===
+1. RECOGNIZABLE - the subject must be immediately identifiable at a glance
+2. PROPER PROPORTIONS - scale features correctly for ${width}×${height} grid
+3. SYMMETRY - use appropriate symmetry (bilateral for faces, radial for flowers/stars)
+4. CLEAR OUTLINES - always include distinct edges for readability
+5. LAYERING - use priority: background=0, outline=1, fill=2, details=3
+6. LEAVE MARGINS - 2-4 pixel margin around edges
+
+=== STEP 3: LAYOUT GUIDELINES ===
+For ${width}×${height} grid:
+- Top 10%: margin/background
+- Row 10-25%: top features (ears, crown, etc. if applicable)
+- Row 25-50%: upper main body (head, eyes for faces)
+- Row 50-75%: middle features (nose, mouth, main body)
+- Row 75-90%: lower features (chin, base)
+- Bottom 10%: margin/background`;
 
     const userPrompt = `Create a design plan for: "${request.prompt}"
 
 Grid: ${width}×${height} (rows 0-${height-1}, cols 0-${width-1})
 
-Requirements:
-1. List ALL major features (e.g., for dog: left_ear, right_ear, face_outline, left_eye, right_eye, nose, mouth/tongue)
-2. Each feature needs EXACT bounds that fit within the grid
-3. Use realistic proportions (e.g., eyes should be ~1/3 from top, nose at center-bottom)
-4. Apply symmetry for left/right features
-5. Choose appropriate colors for the subject
+=== YOUR TASK ===
+
+FIRST, analyze "${request.prompt}":
+- What type of subject is this?
+- What are its KEY RECOGNIZABLE FEATURES? (List 3-5 essential features)
+- What makes it visually distinct from similar subjects?
+- What colors should be used?
+
+THEN, create a feature list:
+1. List ALL major features needed to make "${request.prompt}" recognizable
+2. Each feature needs EXACT bounds that fit within the ${width}×${height} grid
+3. Use realistic proportions scaled to the grid size
+4. Apply appropriate symmetry (bilateral, radial, or none)
+5. Choose colors that match the subject
+
+IMPORTANT: Think about what makes "${request.prompt}" UNIQUE and RECOGNIZABLE. Include those distinctive features!
 
 Calculate coordinates precisely!`;
 

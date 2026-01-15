@@ -1,4 +1,4 @@
-import type { Project, PaletteColor } from '../types';
+import type { Project } from '../types';
 
 export interface PngExportOptions {
   cellSize: number;

@@ -48,6 +48,7 @@ export interface AiGenerateRequest {
   width?: number;
   height?: number;
   stylePreset?: 'cute' | 'minimal' | 'realistic';
+  imageUrl?: string; // User-uploaded image URL for Vision analysis
   shadingLevel?: 'low' | 'medium' | 'high';
   detailLevel?: number;
   colorLimit?: number;
